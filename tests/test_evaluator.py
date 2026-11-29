@@ -1,3 +1,6 @@
+import random
+from itertools import combinations
+
 import pytest
 
 from backend.evaluator import evaluate
@@ -116,3 +119,52 @@ def test_suits_alone_do_not_break_a_tie():
 def test_invalid_cards_raise_value_error(cards):
     with pytest.raises(ValueError):
         evaluate(h(cards))
+
+
+def test_seven_cards_choose_six_high_straight_flush_over_wheel():
+    # Six consecutive hearts make a six-high straight flush, which beats the wheel.
+    six_high = evaluate(h("Ah 2h 3h 4h 5h 6h 9c"))
+    wheel = evaluate(h("Ah 2h 3h 4h 5h Kc Qd"))
+
+    assert six_high[0] == wheel[0] == 8
+    assert six_high > wheel
+
+
+def test_four_aces_use_highest_available_kicker():
+    # Both hands have four aces, so the king kicker beats the queen kicker.
+    king_kicker = evaluate(h("Ah Ad Ac As Kc Kd Kh"))
+    queen_kicker = evaluate(h("Ah Ad Ac As Qc Qd Qh"))
+
+    assert king_kicker[0] == queen_kicker[0] == 7
+    assert king_kicker > queen_kicker
+
+
+def test_two_pair_board_plays_for_both_hands():
+    # The board's aces, kings, and queen beat both players' hole-card kickers.
+    first = evaluate(h("Ah Ad Kc Kd Qs 2c 3d"))
+    second = evaluate(h("Ah Ad Kc Kd Qs 4h 5s"))
+
+    assert first == second
+
+
+def test_seven_card_score_matches_best_five_card_combination():
+    # Every seven-card score must equal the strongest of its 21 five-card hands.
+    random.seed(0)
+    deck = [rank + suit for rank in "23456789TJQKA" for suit in "cdhs"]
+
+    for _ in range(2000):
+        seven_cards = random.sample(deck, 7)
+        best_five = max(evaluate(five_cards) for five_cards in combinations(seven_cards, 5))
+        assert evaluate(seven_cards) == best_five
+
+
+def test_non_string_card_raises_value_error():
+    # A number is not a card string and must be rejected.
+    with pytest.raises(ValueError):
+        evaluate(["Ah", "Kd", "Qc", "Js", 5])
+
+
+def test_card_string_with_wrong_length_raises_value_error():
+    # A three-character string cannot be a rank-and-suit card.
+    with pytest.raises(ValueError):
+        evaluate(["Ahh", "Kd", "Qc", "Js", "Tc"])
