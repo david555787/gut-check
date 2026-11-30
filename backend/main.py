@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.service import compute_equity
@@ -28,3 +29,6 @@ def equity(request: EquityRequest):
         return compute_equity(request.hole, request.board, request.n, request.seed)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

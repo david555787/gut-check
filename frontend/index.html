@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b27">
+  <title>Gut Check — Poker Equity Lab</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="site-shell">
+    <header class="site-header">
+      <div class="brand-mark" aria-hidden="true">♠</div>
+      <div>
+        <p class="eyebrow">Poker equity lab</p>
+        <h1>Gut Check<span class="brand-period">.</span></h1>
+      </div>
+      <span class="header-tag">Heads up · Random opponent</span>
+    </header>
+
+    <main>
+      <section class="intro" aria-labelledby="intro-title">
+        <div>
+          <p class="section-kicker"><span class="kicker-line"></span> THE CALCULATOR</p>
+          <h2 id="intro-title">Know where you <em>stand.</em></h2>
+          <p class="intro-copy">Pick your two cards, add any community cards, and see your chances against one random hand.</p>
+        </div>
+        <div class="intro-aside" aria-hidden="true"><span>01</span><span>YOUR HAND</span><span>→</span><span>THE ODDS</span></div>
+      </section>
+
+      <div class="workspace">
+        <section class="picker-panel" aria-labelledby="picker-title">
+          <div class="panel-heading">
+            <div><p class="eyebrow">01 / SELECT</p><h3 id="picker-title">Build your hand</h3></div>
+            <button id="clear-button" class="text-button" type="button">Clear all</button>
+          </div>
+
+          <div class="selected-area">
+            <div class="selection-group"><p class="slot-title">YOUR HAND <span>2 CARDS</span></p><div id="hole-slots" class="slots hand-slots"></div></div>
+            <div class="selection-divider" aria-hidden="true"></div>
+            <div class="selection-group"><p class="slot-title">COMMUNITY CARDS <span>0–5 CARDS</span></p><div id="board-slots" class="slots board-slots"></div></div>
+          </div>
+
+          <div class="deck-heading"><span>CHOOSE FROM THE DECK</span><span>Click a selected card to remove it</span></div>
+          <div id="card-grid" class="card-grid" aria-label="Card picker"></div>
+          <p id="selection-hint" class="selection-hint" aria-live="polite"></p>
+
+          <div class="controls">
+            <label for="simulation-count"><span>SIMULATIONS</span><small>Used on preflop and flop</small></label>
+            <input id="simulation-count" type="number" min="1" max="100000" step="1" value="20000" inputmode="numeric">
+            <button id="run-button" class="run-button" type="button">Run equity <span aria-hidden="true">↗</span></button>
+          </div>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <aside class="result-column" aria-label="Equity result">
+          <div class="result-intro"><p class="eyebrow">02 / READ</p><h3>The numbers</h3><p>Equity counts a win as a full pot and a tie as half a pot.</p></div>
+          <div id="result-panel" class="result-panel" aria-live="polite" hidden>
+            <p class="result-label">YOUR EQUITY</p>
+            <div id="equity-value" class="equity-value"></div>
+            <p id="margin-value" class="margin-value"></p>
+            <div class="result-rule"></div>
+            <div class="outcome-row"><span>Win</span><div class="bar-track"><div id="wins-bar" class="bar-fill win"></div></div><strong id="wins-value"></strong></div>
+            <div class="outcome-row"><span>Tie</span><div class="bar-track"><div id="ties-bar" class="bar-fill tie"></div></div><strong id="ties-value"></strong></div>
+            <div class="outcome-row"><span>Lose</span><div class="bar-track"><div id="losses-bar" class="bar-fill lose"></div></div><strong id="losses-value"></strong></div>
+            <div class="result-footer"><span id="method-value"></span><span id="cases-value"></span></div>
+          </div>
+          <div class="note-card"><span class="note-icon" aria-hidden="true">i</span><p><strong>How it works</strong><br>Turn and river results check every possible opponent hand. Earlier streets use random simulations.</p></div>
+        </aside>
+      </div>
+    </main>
+    <footer>GUT CHECK <span>·</span> A SMALL LAB FOR BIG DECISIONS</footer>
+  </div>
+</body>
+</html>
