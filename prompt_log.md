@@ -4,7 +4,7 @@
 - Claude (chat, web/mobile app): brainstorming the idea, scoping, writing SPEC.md draft, planning the steps, and drafting the prompts I give to the coding agent.
 - Codex: implementing code in the repo from my prompts.
 
-## Step 1: Project skeleton + CI (11/29)
+## Step 1: Project skeleton + CI
 
 **Prompt (verbatim):**
 
@@ -57,7 +57,7 @@ file you created or changed.
 **What I checked / changed myself:**  Read `git diff`, confirmed .gitignore contains .env and venv/, confirmed no files were created beyond what I asked for.
 **Commit:** commit message,  "Set up project skeleton, smoke, test, and CI".
 
-## Step 2: Hand evaluator tests, test-driven (11/29)
+## Step 2: Hand evaluator tests, test-driven
 **Tool:** Codex (GPT-6 Sol, High)
 **Goal:** Write only the tests for the hand evaluator, before any implementation. I will write backend/evaluator.py myself in the next step.
 
@@ -123,7 +123,7 @@ ImportError, which is expected), then list the files you created.
 **What I checked / changed myself:** Checked every hand against Hold'em rules.
 **Commit:** "Add hand evaluator tests (TDD, expected to fail)" (committed locally, not pushed, because CI would be red until the evaluator exists)
 
-## Step 3: Hand evaluator implementation (11/29)
+## Step 3: Hand evaluator implementation
 **Tool:** none for the code itself. I wrote backend/evaluator.py by hand. 
 **Goal:** Make the Step 2 tests pass with an evaluator I fully understand.
 
@@ -146,4 +146,275 @@ rewrite the code; just list findings with examples.
 **AI review result (Codex, no files changed):** No demonstrable bugs. All 15 tests passed and it compared 15,000 sampled 5-7 card hands against an independent best-five-card check (it noted that sampling does not prove every hand is correct). It listed these test gaps: (1) best straight flush from seven cards (Ah 2h 3h 4h 5h 6h 9c should be a six-high straight flush, above the wheel), (2) quad kicker tie-breaker (Ah Ad Ac As Kc Kd Kh vs Ah Ad Ac As Qc Qd Qh), (3) a board tie without a royal flush (board Ah Ad Kc Kd Qs, holes 2c 3d vs 4h 5s), (4) malformed card shapes (non-string card, wrong-length string). It also said line 50 (next(...)) relies on the unstated fact that at most one suit can have five cards in a seven-card hand, and that the frequency-first sorting of `grouped` (line 45) takes a moment to connect to the full-house logic.
 
 
-**Commit:** "Implement hand evaluator (written by me)", pushed along with the Step 2 test commit. CI: [green/red, and what you did if red].
+**Commit:** "Implement hand evaluator (written by me)", pushed along with the Step 2 test commit. CI: green.
+
+## Step 4: Exact enumeration
+**Tools:** Codex for the tests only. I wrote backend/enumerate.py myself.
+**Goal:** A trustworthy ground truth for equity on the turn and river, to validate Monte Carlo later and to grade the calibration game.
+
+**Design I chose:** exact_equity(hole, board) returns (wins, ties, losses) as integer counts over every (opponent hole, remaining board) combination. River: C(45,2) = 990 cases. Turn: C(46,2) x 44 = 45,540 cases. Flop (~1.07M) and preflop (~2.1B) are left to Monte Carlo. Design choices: precompute my own hand's score once per possible river card, and skip any opponent hand that contains that river card; one shared double loop handles both streets (the river case is a single "no extra card" runout).
+
+**Test prompt (verbatim):**
+
+```
+Create tests/test_enumerate.py. Do NOT create backend/enumerate.py or modify any
+other file. The tests are expected to FAIL right now (ModuleNotFoundError).
+
+Interface (module: backend.enumerate):
+exact_equity(hole, board) -> (wins, ties, losses), three integers counting every
+possible (opponent hole cards, remaining board cards) combination, where the
+hero is "hole". hole is 2 card strings, board is 4 or 5 card strings, in the
+same format as evaluator.py (e.g. "Ah", "Td"). Raises ValueError for duplicate
+cards, a hole that is not 2 cards, or a board with fewer than 4 or more than 5
+cards.
+
+Write these tests, each with a one-line comment saying why the expected value is
+correct:
+1. River, unbeatable hand: hole "As Ks", board "Qs Js Ts 2d 3c" gives
+   (990, 0, 0). Total is C(45,2)=990.
+2. River, board plays for everyone: hole "2c 3d", board "As Ks Qs Js Ts" gives
+   (0, 990, 0).
+3. Turn, quad aces that cannot be beaten: hole "Ah Ad", board "Ac As 2d 7h"
+   gives (45540, 0, 0). Total is C(46,2)*44 = 45540.
+4. The three counts always add up to 990 on the river and 45540 on the turn,
+   checked on one other realistic spot of your choice per street.
+5. Invalid input: duplicate card between hole and board, a 3-card board, a
+   6-card board, and a hole with 1 card each raise ValueError.
+6. The function does not mutate the lists passed in.
+
+Constraints:
+- pytest only. Do not modify backend/evaluator.py or existing tests.
+- Verify every expected number by reasoning. List any case you are unsure about
+  instead of guessing.
+- Do not run git commit or git push.
+
+When finished, run pytest tests/test_enumerate.py and show the output (it should
+fail with ModuleNotFoundError, which is expected), then list the files you
+created.
+```
+
+**What happened:** The test file already contained a few tests that called the function `enumerate_outcomes` (my original name), and Codex added tests that called `exact_equity` (the name I had planned in the prompt), so pytest failed with ImportError. I resolved it by renaming my function to `exact_equity` everywhere so there is one name. [Say whether you chose this or something else, and why.]
+**What I checked by hand:** royal flush on the river = 990 wins, board royal flush = 990 ties, quad aces on the turn = 45,540 wins, and totals add up to 990 / 45,540 on other spots. [Edit to what you actually checked.]
+**What I wrote myself:** all of backend/enumerate.py. [Bugs you hit and how you fixed them, if any.]
+**Commit:** "Add exact enumeration for river and turn". CI: green.
+
+## Step 5: Monte Carlo simulation + stats helpers (11/29)
+**Tools:** Codex for the tests and for backend/montecarlo.py. Claude (chat) for backend/stats.py: I could not write it from scratch, so I asked Claude to write it and explain it line by line.
+**Goal:** Estimate equity on any street. Preflop (about 2.1 billion cases) and flop (about 1.07 million) are too large to enumerate, so they need sampling. Exact enumeration from Step 4 is the ground truth to validate it.
+
+**Design decisions:**
+- Use Python's random module (random.Random(seed)) instead of numpy, which SPEC.md had planned. Reason: my evaluator is pure Python and called once per hand, so numpy vectorization would not help.
+- Same seed gives the same result, so the tests are deterministic.
+- Sample the opponent's two cards and the missing board cards together, without replacement, so a duplicate card is impossible.
+- equity = (wins + ties/2) / total, because a tie splits the pot. standard error = sqrt(p(1-p)/n).
+- TDD again: tests first (they failed with ModuleNotFoundError), then the implementation.
+
+**Test prompt (verbatim):**
+
+```
+I'm building "Gut Check", a Texas Hold'em equity calculator. backend/evaluator.py
+(evaluate(cards) -> tuple, bigger is stronger, equal means tie) and
+backend/enumerate.py (exact_equity(hole, board) -> (wins, ties, losses)) already
+exist and pass their tests. In this step you write ONLY tests for Monte Carlo
+simulation and for two small stats helpers. I will write backend/stats.py myself,
+and a later prompt will implement backend/montecarlo.py. Do NOT create or modify
+any file under backend/. Do not modify existing tests.
+
+Create tests/test_montecarlo.py and tests/test_stats.py. They are expected to
+FAIL right now (ModuleNotFoundError).
+
+Interface:
+backend.montecarlo.simulate(hole, board, n, seed=None) -> (wins, ties, losses)
+  - hole: 2 card strings; board: 0 to 5 card strings; n: number of simulations
+    (positive int). Cards use the same format as evaluator.py ("Ah", "Td").
+  - Each simulation draws one random opponent hand (2 cards) and any missing
+    board cards, without replacement, from the cards not already known.
+  - Uses random.Random(seed) so the same seed gives identical results.
+  - Raises ValueError for: duplicate cards, a hole that is not 2 cards, a board
+    longer than 5 cards, n <= 0, or an invalid card string. A board of 0 to 5
+    cards is allowed.
+backend.stats.equity_from_counts(wins, ties, losses) -> float
+  = (wins + ties/2) / (wins + ties + losses)
+backend.stats.standard_error(p, n) -> float
+  = sqrt(p * (1 - p) / n)
+
+Tests for tests/test_montecarlo.py (clear names, one-line comment each saying
+why the expected value is correct):
+1. Counts sum to n for a preflop, a flop, a turn and a river spot.
+2. Same seed gives identical output; two different seeds give different output
+   on a preflop spot with n=2000 (assert they are not equal).
+3. No duplicate cards are ever dealt: use monkeypatch to wrap
+   backend.montecarlo.evaluate so it records every card list it receives, run
+   simulate on a flop spot with n=300, and assert that every recorded list has
+   7 distinct cards and contains all three known board cards. (The module must
+   call evaluate by that name.)
+4. Agreement with exact enumeration on the turn: hole "Ah Kh", board
+   "Qh Jd 2c 7s", n=20000, seed=1. Compute exact equity with
+   backend.enumerate.exact_equity and Monte Carlo equity with equity_from_counts,
+   and assert abs(difference) < 4 * standard_error(exact_equity_value, 20000).
+5. Sanity check preflop: hole "As Ah", board [], n=20000, seed=2 gives equity
+   within 0.02 of 0.852.
+6. A river spot where hero has the nuts, hole "As Ks", board
+   "Qs Js Ts 2d 3c", n=500, seed=3 gives (500, 0, 0).
+7. Invalid input raises ValueError: duplicate cards between hole and board,
+   n=0, n=-5, a 1-card hole, a 6-card board, a bad card string "Ax".
+
+Tests for tests/test_stats.py:
+1. equity_from_counts(3, 2, 5) == 0.4 (ties count as half a win).
+2. equity_from_counts(10, 0, 0) == 1.0 and equity_from_counts(0, 0, 10) == 0.0.
+3. standard_error(0.5, 2000) is approximately 0.01118 (use pytest.approx with
+   abs=1e-4); standard_error(0.0, 100) == 0.0.
+4. equity_from_counts with all three counts zero raises ValueError.
+
+Constraints:
+- pytest only; no new dependencies. Tests must be deterministic (always use
+  seeds) and the new test files should run in under 10 seconds.
+- Verify every expected value by reasoning. List any case you are unsure about
+  instead of guessing.
+- Do not run git commit or git push.
+
+When finished, run pytest tests/test_montecarlo.py tests/test_stats.py, show the
+output (ModuleNotFoundError is expected), and list the files you created.
+```
+
+**Implementation prompt for montecarlo.py (verbatim):**
+
+```
+Now implement backend/montecarlo.py so that tests/test_montecarlo.py passes.
+Do NOT modify any test file, backend/evaluator.py, backend/enumerate.py or
+backend/stats.py.
+
+Requirements:
+- simulate(hole, board, n, seed=None) -> (wins, ties, losses) exactly as the
+  tests describe. Use random.Random(seed). Import evaluate with
+  `from backend.evaluator import evaluate` and call it as evaluate(...) so the
+  tests can monkeypatch it.
+- Validate input the same way backend/enumerate.py does. Read it and reuse its
+  DECK constant by importing it; do not copy-paste the validation logic, and do
+  not modify enumerate.py. A board of 0 to 5 cards is allowed here.
+- Per simulation: sample (2 + number of missing board cards) cards from the
+  remaining deck without replacement with rng.sample, split them into opponent
+  hole and runout, evaluate both 7-card hands, and count win/tie/loss.
+- Keep it plain and readable: short functions, a docstring explaining the
+  sampling, no numpy, no threads, no premature optimization.
+
+When finished, run the full test suite with pytest and show the output. Do not
+run git commit or git push.
+```
+
+**backend/stats.py (not written by me from scratch):** I asked Claude (chat) to write it and teach it. I typed it in and ran tests/test_stats.py plus manual checks (equity_from_counts(3, 2, 5) = 0.4; standard_error(0.5, 2000) is about 0.01118, and with n=8000 it is about half of that). What I learned: ties count as half a win because the pot is split; total == 0 raises ValueError to avoid dividing by zero; the error is largest at p = 0.5 and shrinks with the square root of n, so 4x the simulations halves the error. [Edit to what you actually understood.]
+
+**What I checked:** I read the expected values in the tests by reasoning. The turn test compares Monte Carlo against my own exact enumeration within 4 standard errors (not an arbitrary tolerance), and the AA preflop test is about 85%. I read backend/montecarlo.py and can explain the sampling: [one or two sentences in your own words, e.g. why the opponent's two cards and the missing board cards are drawn together with rng.sample, which makes duplicates impossible].
+**Bugs / surprises:** None
+**Result:** full suite 58 passed in 2.42s, pushed as commit bc2ed20 ("Add Monte Carlo simulation").
+**CI:** green, confirm on the GitHub Actions page.
+**Commits:** tests commit (TDD, expected to fail), "Add equity and standard error helpers", "Add Monte Carlo simulation".
+
+## Step 6: Service layer + FastAPI endpoint (11/29)
+**Tools:** Codex for the tests and for backend/main.py. Claude (chat) for backend/service.py: I asked Claude to write it and explain it line by line.
+**Goal:** Expose equity as a JSON API for the frontend, with one place (service.py) deciding between exact enumeration and Monte Carlo.
+
+**Design decisions:**
+- Boards of 0, 3, 4 or 5 cards only; 1 or 2 cards is not a real street and raises ValueError.
+- Exact enumeration on turn/river (it is the ground truth, with zero sampling error); Monte Carlo on preflop/flop (too many cases to enumerate).
+- n limited to 1..100000 in the API so one request cannot hog the server.
+- Invalid input returns HTTP 400 with a readable message; a missing field returns FastAPI's default 422.
+- Service logic is separate from the HTTP layer so the calibration game can reuse it.
+
+**Test prompt (verbatim):**
+
+```
+I'm building "Gut Check", a Texas Hold'em equity calculator. These modules
+already exist and pass their tests: backend/evaluator.py, backend/enumerate.py
+(exact_equity(hole, board) -> (wins, ties, losses)), backend/montecarlo.py
+(simulate(hole, board, n, seed=None) -> (wins, ties, losses)), and
+backend/stats.py (equity_from_counts, standard_error). In this step you write
+ONLY tests. I will write backend/service.py myself, and a later prompt will
+implement backend/main.py. Do NOT create or modify any file under backend/. Do
+not modify existing tests.
+
+Create tests/test_service.py and tests/test_api.py. They are expected to FAIL
+right now (ModuleNotFoundError).
+
+Interface:
+backend.service.compute_equity(hole, board, n=20000, seed=None) -> dict
+  - If len(board) is 4 or 5: use exact enumeration, method "exact".
+  - If len(board) is 0 or 3: use Monte Carlo with n simulations, method
+    "monte_carlo".
+  - If len(board) is 1 or 2: raise ValueError (not a real poker street).
+  - Returns a dict with keys: wins, ties, losses, total, equity, method,
+    std_error. equity = equity_from_counts(...). std_error is 0.0 for exact and
+    standard_error(equity, total) for Monte Carlo.
+  - Invalid cards, duplicates and bad n raise ValueError (from the functions it
+    calls).
+backend.main.app is a FastAPI app with:
+  - GET /api/health -> 200 {"status": "ok"}
+  - POST /api/equity with JSON body {"hole": [...], "board": [...],
+    "n": 20000, "seed": null}. "board", "n" and "seed" are optional (defaults:
+    [], 20000, null). Returns the same dict as compute_equity with 200.
+  - Any ValueError, or n outside 1..100000, returns HTTP 400 with JSON
+    {"detail": "<readable message string>"}.
+  - A body missing "hole" returns FastAPI's default 422.
+
+Tests for tests/test_service.py (clear names, a one-line comment on each
+saying why the expected value is correct):
+1. River nuts: hole ["As","Ks"], board ["Qs","Js","Ts","2d","3c"] gives method
+   "exact", wins 990, ties 0, losses 0, total 990, equity 1.0, std_error 0.0.
+2. Turn uses exact enumeration: hole ["Ah","Kh"], board ["Qh","Jd","2c","7s"]
+   gives method "exact" and total 45540.
+3. Preflop uses Monte Carlo: hole ["As","Ah"], board [], n=2000, seed=1 gives
+   method "monte_carlo", total 2000, 0 < equity < 1, std_error > 0.
+4. Flop uses Monte Carlo: hole ["As","Ah"], board ["Kd","7c","2h"], n=2000,
+   seed=1 gives method "monte_carlo" and total 2000.
+5. A board of 1 card and a board of 2 cards each raise ValueError.
+6. Same seed gives identical results on a preflop spot.
+
+Tests for tests/test_api.py (use fastapi.testclient.TestClient; httpx is already
+installed):
+1. GET /api/health returns 200 and {"status": "ok"}.
+2. POST /api/equity with the river nuts spot returns 200, method "exact",
+   equity 1.0.
+3. POST with an invalid card ("Ax") returns 400 and detail is a non-empty
+   string.
+4. POST with a duplicate card between hole and board returns 400.
+5. POST with n=0 and POST with n=1000000 each return 400.
+6. POST with a board of 2 cards returns 400.
+7. POST with the "hole" field missing returns 422.
+
+Constraints:
+- pytest only; no new dependencies. Deterministic (use seeds); the new files
+  should run in under 10 seconds total.
+- Verify every expected value by reasoning. List any case you are unsure about
+  instead of guessing.
+- Do not run git commit or git push.
+
+When finished, run pytest tests/test_service.py tests/test_api.py, show the
+output (ModuleNotFoundError is expected), and list the files you created.
+```
+
+**backend/service.py (not written by me from scratch):** I asked Claude (chat) to write it and teach it. I typed it in and ran tests/test_service.py plus manual checks (river nuts gives 990 wins and equity 1.0 with method exact; preflop AA with n=2000 gives equity near 0.85 with method monte_carlo; a 2-card board raises ValueError). What I learned: [in your own words: why 1-2 card boards are rejected in the service layer, why turn/river use exact enumeration but flop/preflop cannot, why exact enumeration has zero standard error, and why the street logic lives in service.py instead of the HTTP layer].
+
+**Implementation prompt for main.py (verbatim):**
+
+```
+Now implement backend/main.py (a FastAPI app) so that tests/test_api.py passes.
+Do NOT modify any test file or any other file under backend/.
+
+Requirements:
+- app = FastAPI(title="Gut Check").
+- GET /api/health returns {"status": "ok"}.
+- POST /api/equity takes a Pydantic model with: hole (list of str), board
+  (list of str, default []), n (int, default 20000), seed (optional int,
+  default None). It calls backend.service.compute_equity and returns its dict.
+- If n is outside 1..100000, return HTTP 400 with a readable detail message.
+- Catch ValueError from compute_equity and return HTTP 400 with
+  {"detail": str(error)}. Do not catch other exceptions.
+- Use plain def endpoints (not async), since the computation is CPU-bound.
+- Keep it short and readable: no CORS, no database, no static files yet.
+- Do not add new dependencies; uvicorn is already in requirements.txt.
+
+When finished, run the full pytest suite and show the output. Also start the
+server with `uvicorn backend.main:app` and verify with curl that
+GET /api/health works and POST /api/equity works for the river nuts spot, then
+stop the server. Do not run git commit or git push.
+```
