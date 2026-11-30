@@ -418,3 +418,156 @@ server with `uvicorn backend.main:app` and verify with curl that
 GET /api/health works and POST /api/equity works for the river nuts spot, then
 stop the server. Do not run git commit or git push.
 ```
+## Step 7: Frontend, card picker and equity display (11/30)
+**Tools:** Codex for the frontend and the static mount.
+**Goal:** A page where I click cards, press Run, and see win / tie / lose and equity from my own API. This completes the frontend-backend communication requirement.
+
+**Design decisions:**
+- Plain HTML/CSS/vanilla JS served by the same FastAPI app (StaticFiles mounted at "/" after the API routes). Same origin, so no CORS, and one deployment on Render.
+- The Run button is only enabled for a legal board size (0, 3, 4 or 5 cards), mirroring the server's validation. The server still validates, because I should not trust the client.
+- Margin of error is 1.96 x standard error (95%), shown for Monte Carlo results only. Exact enumeration has no sampling error.
+- State logic lives in small pure functions in frontend/state.js, separate from the DOM code in frontend/app.js.
+
+**Prompt (verbatim):**
+
+```
+I'm building "Gut Check", a Texas Hold'em equity calculator. The backend is a
+FastAPI app in backend/main.py with GET /api/health and POST /api/equity (body:
+{"hole": [2 cards], "board": [0,3,4 or 5 cards], "n": 20000, "seed": null}; it
+returns {wins, ties, losses, total, equity, method, std_error}, where method is
+"exact" or "monte_carlo"; errors return HTTP 400 with {"detail": "..."}).
+Cards are 2-character strings: rank from "23456789TJQKA" plus suit from "cdhs",
+e.g. "As", "Td".
+
+Task: add a frontend served by the same FastAPI app. Follow this order.
+
+Step A (test first): create tests/test_static.py with two tests using
+fastapi.testclient.TestClient:
+  1. GET / returns 200, HTML content type, and the text "Gut Check".
+  2. GET /api/health still returns {"status": "ok"} (the static mount must not
+     shadow the API routes).
+Run pytest and show that test 1 fails.
+
+Step B (backend change, minimal): in backend/main.py, mount the frontend/
+directory with StaticFiles(directory=..., html=True) at "/", registered AFTER
+all API routes. Resolve the directory with pathlib relative to main.py (parent
+of backend/) so it works from any working directory. Do not change anything
+else in backend/ and do not modify existing tests.
+
+Step C (frontend, plain HTML + CSS + vanilla JS, no build step, no frameworks,
+no CDN or external requests): create frontend/index.html, frontend/style.css,
+frontend/app.js.
+
+Requirements:
+- Layout: title "Gut Check", a one-line subtitle, then two labelled slot areas:
+  "Your hand (2 cards)" and "Board (0, 3, 4 or 5 cards)". Below, a 52-card grid:
+  4 rows by suit (spades, hearts, diamonds, clubs) and 13 columns (A K Q J T 9 8
+  7 6 5 4 3 2). Hearts and diamonds are shown in red.
+- Selecting: clicking a card fills the hand first (up to 2), then the board (up
+  to 5). Clicking a selected card removes it. A card can never be selected twice
+  and cannot be picked once hand + board hold 7 cards. Selected cards are
+  visually distinct in the grid and shown in the slot areas.
+- Run button: enabled only when the hand has 2 cards and the board has 0, 3, 4
+  or 5 cards. Otherwise show a short hint (for example "Board needs 0, 3, 4 or
+  5 cards"). Also a Reset button, and a number input for the simulation count n
+  (default 20000, min 1000, max 100000) with a note that it only matters
+  for preflop and flop.
+- On Run: fetch POST "/api/equity" (relative URL) with JSON. While waiting,
+  disable the button and show "Calculating...".
+- Results: a stacked horizontal bar (win / tie / lose) with percentages, the
+  equity as a percentage (equity = win + tie/2), and a line explaining the
+  method: for "exact", "Exact enumeration of all <total> cases"; for
+  "monte_carlo", "Monte Carlo, <total> simulations, margin of error about
+  +/-<1.96*std_error as a percentage with one decimal> (95%)".
+- Errors: if the response is not ok, show the "detail" text from the JSON in a
+  visible error box. If fetch itself fails, show "Could not reach the server.
+  Please try again." Never leave the button stuck disabled.
+- Always insert server data with textContent, never innerHTML.
+- Accessibility: card buttons are real <button> elements with an aria-label such
+  as "Ace of spades", and visible keyboard focus.
+- Responsive: usable at 375px wide; the card grid may shrink but must not
+  overflow the page.
+- Code structure in app.js: keep state in one object and write small pure
+  functions with a short comment each: toggleCard(state, card) -> new state,
+  canRun(state) -> {ok, hint}, formatResult(result) -> plain object of display
+  strings. DOM code should be separate from these functions. Keep app.js under
+  about 250 lines and easy to read.
+
+Constraints:
+- Do not modify existing tests or any backend file other than backend/main.py.
+- Do not add dependencies.
+- Do not run git commit or git push.
+
+When finished: run the full pytest suite and show the output; start the server
+with uvicorn backend.main:app and verify with curl that GET / returns the HTML
+and POST /api/equity still works, then stop the server; list every file you
+created or changed.
+```
+
+**What went wrong / surprises:**
+- My prompt said "Do not run git commit or git push", but Codex made a local commit anyway (70b5dde) and then tried to push. Its own approval check rejected the push, so I ran git push myself after reviewing the commit. This is a case of the agent not following an explicit constraint.
+- When I first opened frontend/index.html by double-clicking it (a file:// URL), the page was unstyled and the buttons could not reach the API. It has to be opened through the server at http://127.0.0.1:8000.
+- Codex reported it found and fixed a mobile layout overflow during its own narrow-width check.
+
+**What I checked in the browser:**
+- AsKs with board QsJsTs2d3c: 100% equity, exact enumeration, 990 cases.
+- AA preflop: 85.4% with a +/-0.5% margin of error (Monte Carlo, 20,000 simulations), consistent with the known value of about 85%.
+- A 1-card or 2-card board disables Run and shows a hint; stopping the server and clicking Run shows a friendly error, and the button recovers.
+- A-K on a river board Q-J-10-3-2 (a broadway straight): 99.5% equity with 0.9% ties. I checked this by hand: the only opponent hands that tie are those holding A-K (3 aces x 3 kings = 9 combinations), and 9 / 990 = 0.9%.
+**Tests:** 77 passed locally (Codex's report, and my own pytest run). **Commit:** 70b5dde "Add frontend: card picker and equity display". CI: green.
+
+## Step 7b: Show the ten as "10" (11/30)
+**Why:** Internally the ten is "T" so every card is exactly two characters ("Ts"), but "T" looks odd on screen. I wanted to change only what the user sees, not the codes used by the API, the evaluator and the tests.
+**Tool:** Codex.
+
+**Prompt (verbatim):**
+
+```
+In the Gut Check frontend, the card grid and card slots show the ten as "T"
+(for example "T♠"). Change the DISPLAY ONLY so the ten shows as "10". The
+internal card codes must stay exactly as they are ("Ts", "Th", "Td", "Tc"),
+because the API, backend/evaluator.py and the tests all depend on the
+2-character format.
+
+Requirements:
+- Everywhere a card is displayed to the user (the 52-card grid, the hand slots,
+  the board slots, aria-labels, tooltips, any result or hint text), show the
+  rank "10" instead of "T". Spoken names must read "Ten of spades", etc.
+- Do it in one place: add a small pure function in frontend/state.js (for
+  example displayRank(rank) that returns "10" for "T" and the rank unchanged
+  otherwise) and use it wherever ranks are rendered. Do not scatter string
+  replacements around the DOM code.
+- Do not change what is sent to POST /api/equity: the request body must still
+  contain codes like "Ts".
+- Check the layout: "10" is two characters wide, so make sure cards in the grid
+  and the slots still look aligned and nothing overflows at 375px width and at
+  desktop width.
+- Do not modify any file under backend/ or any existing test. Do not add
+  dependencies.
+- Do not run git commit or git push.
+
+When finished: run the full pytest suite and show the output; start the server
+with uvicorn backend.main:app, open the page and verify that the grid shows
+"10♠ 10♥ 10♦ 10♣", that selecting a ten and running an equity request still
+works (for example hole As Ks with board Qs Js Ts 2d 3c must still give 100%
+exact), and that the page still looks right at narrow width. List every file you
+changed.
+```
+
+**Files changed:** frontend/app.js, frontend/state.js, frontend/style.css.
+**Check:** The grid shows 10 on all four suits and the layout stays aligned. A hand with a ten (A-K vs Q-J-10-3-2) still computes correctly, so the internal codes were not broken. The deployed site shows "10" too.
+**Commit:** "Show the ten as 10 in the UI (internal code stays T)". CI: green.
+
+## Step 8: Deploy to Render (11/30)
+**Tools:** Render dashboard (manual setup, no agent).
+**Settings:** Web service from the main branch of my GitHub repo, Python 3, region Oregon, free instance (0.1 CPU, 512 MB). Build command: `pip install -r requirements.txt`. Start command: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`. Environment variable PYTHON_VERSION=3.11.9 so the server matches CI (my laptop runs Python 3.12).
+**Live URL:** https://gut-check.onrender.com
+**Deploy result:** Deploy succeeded in 1m 4s from commit 4082fc9, and the logs show "Your service is live".
+**What I checked on the live site:**
+- /api/health returns {"status":"ok"}.
+- The page loads with the "10" display.
+- AsKs vs QsJsTs2d3c: 100% exact enumeration over 990 cases.
+- AA preflop with 20,000 simulations takes about 5 seconds on the free instance (my laptop takes about 1-2 seconds), which I judged acceptable, so I kept 20,000 as the default instead of lowering it.
+- It also opens in an incognito window.
+**Things to remember:** Render's free instance spins down after inactivity and the first request can take 50 seconds or more. Before recording the demo video and before the oral exam, I will open the site once to wake it up.
+**Problems and fixes:** None.
