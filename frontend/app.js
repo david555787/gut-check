@@ -1,8 +1,8 @@
-import { RANKS, SUITS, canRun, formatResult, toggleCard } from "./state.js";
+import { RANKS, SUITS, canRun, displayRank, formatResult, toggleCard } from "./state.js";
 
 const suitSymbols = { s: "♠", h: "♥", d: "♦", c: "♣" };
 const suitNames = { s: "spades", h: "hearts", d: "diamonds", c: "clubs" };
-const rankNames = { A: "Ace", K: "King", Q: "Queen", J: "Jack", T: "Ten" };
+const rankNames = { A: "Ace", K: "King", Q: "Queen", J: "Jack", "10": "Ten" };
 
 const cardGrid = document.querySelector("#card-grid");
 const holeSlots = document.querySelector("#hole-slots");
@@ -18,12 +18,14 @@ let selection = { hole: [], board: [] };
 let running = false;
 
 function cardLabel(card) {
-  return `${rankNames[card[0]] || card[0]} of ${suitNames[card[1]]}`;
+  const rank = displayRank(card[0]);
+  return `${rankNames[rank] || rank} of ${suitNames[card[1]]}`;
 }
 
 function cardFace(card) {
   const red = card[1] === "h" || card[1] === "d";
-  return `<span class="card-face ${red ? "red" : "black"}"><span>${card[0]}</span><span aria-hidden="true">${suitSymbols[card[1]]}</span></span>`;
+  const rank = displayRank(card[0]);
+  return `<span class="card-face ${red ? "red" : "black"} ${rank === "10" ? "ten" : ""}"><span>${rank}</span><span aria-hidden="true">${suitSymbols[card[1]]}</span></span>`;
 }
 
 function renderSlots(element, cards, length, label) {

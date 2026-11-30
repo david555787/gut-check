@@ -282,6 +282,13 @@ body {
   font-size:17px;
   font-weight:700
 }
+.card-face.ten {
+  gap:0;
+  letter-spacing:-.06em
+}
+.pick-card .card-face.ten {
+  font-size:14px
+}
 .card-face.black {
   color:#24453b
 }

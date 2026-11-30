@@ -1,6 +1,10 @@
 export const RANKS = "AKQJT98765432";
 export const SUITS = ["s", "h", "d", "c"];
 
+export function displayRank(rank) {
+  return rank === "T" ? "10" : rank;
+}
+
 export function toggleCard(selection, card) {
   const hole = [...selection.hole];
   const board = [...selection.board];
