@@ -3,3 +3,5 @@ uvicorn
 numpy
 pytest
 httpx
+psycopg[binary]
+python-dotenv
