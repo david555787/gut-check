@@ -198,7 +198,7 @@ created.
 **What I wrote myself:** all of backend/enumerate.py. [Bugs you hit and how you fixed them, if any.]
 **Commit:** "Add exact enumeration for river and turn". CI: green.
 
-## Step 5: Monte Carlo simulation + stats helpers (11/29)
+## Step 5: Monte Carlo simulation + stats helpers 
 **Tools:** Codex for the tests and for backend/montecarlo.py. Claude (chat) for backend/stats.py: I could not write it from scratch, so I asked Claude to write it and explain it line by line.
 **Goal:** Estimate equity on any street. Preflop (about 2.1 billion cases) and flop (about 1.07 million) are too large to enumerate, so they need sampling. Exact enumeration from Step 4 is the ground truth to validate it.
 
@@ -310,7 +310,7 @@ run git commit or git push.
 **CI:** green, confirm on the GitHub Actions page.
 **Commits:** tests commit (TDD, expected to fail), "Add equity and standard error helpers", "Add Monte Carlo simulation".
 
-## Step 6: Service layer + FastAPI endpoint (11/29)
+## Step 6: Service layer + FastAPI endpoint 
 **Tools:** Codex for the tests and for backend/main.py. Claude (chat) for backend/service.py: I asked Claude to write it and explain it line by line.
 **Goal:** Expose equity as a JSON API for the frontend, with one place (service.py) deciding between exact enumeration and Monte Carlo.
 
@@ -418,7 +418,7 @@ server with `uvicorn backend.main:app` and verify with curl that
 GET /api/health works and POST /api/equity works for the river nuts spot, then
 stop the server. Do not run git commit or git push.
 ```
-## Step 7: Frontend, card picker and equity display (11/30)
+## Step 7: Frontend, card picker and equity display
 **Tools:** Codex for the frontend and the static mount.
 **Goal:** A page where I click cards, press Run, and see win / tie / lose and equity from my own API. This completes the frontend-backend communication requirement.
 
@@ -516,7 +516,7 @@ created or changed.
 - A-K on a river board Q-J-10-3-2 (a broadway straight): 99.5% equity with 0.9% ties. I checked this by hand: the only opponent hands that tie are those holding A-K (3 aces x 3 kings = 9 combinations), and 9 / 990 = 0.9%.
 **Tests:** 77 passed locally (Codex's report, and my own pytest run). **Commit:** 70b5dde "Add frontend: card picker and equity display". CI: green.
 
-## Step 7b: Show the ten as "10" (11/30)
+## Step 7b: Show the ten as "10"
 **Why:** Internally the ten is "T" so every card is exactly two characters ("Ts"), but "T" looks odd on screen. I wanted to change only what the user sees, not the codes used by the API, the evaluator and the tests.
 **Tool:** Codex.
 
@@ -558,7 +558,7 @@ changed.
 **Check:** The grid shows 10 on all four suits and the layout stays aligned. A hand with a ten (A-K vs Q-J-10-3-2) still computes correctly, so the internal codes were not broken. The deployed site shows "10" too.
 **Commit:** "Show the ten as 10 in the UI (internal code stays T)". CI: green.
 
-## Step 8: Deploy to Render (11/30)
+## Step 8: Deploy to Render
 **Tools:** Render dashboard (manual setup, no agent).
 **Settings:** Web service from the main branch of my GitHub repo, Python 3, region Oregon, free instance (0.1 CPU, 512 MB). Build command: `pip install -r requirements.txt`. Start command: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`. Environment variable PYTHON_VERSION=3.11.9 so the server matches CI (my laptop runs Python 3.12).
 **Live URL:** https://gut-check.onrender.com
