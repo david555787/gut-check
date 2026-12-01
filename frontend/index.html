@@ -7,6 +7,7 @@
   <title>Gut Check — Poker Equity Lab</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/game.js"></script>
 </head>
 <body>
   <div class="site-shell">
@@ -19,7 +20,13 @@
       <span class="header-tag">Heads up · Random opponent</span>
     </header>
 
+    <nav class="tab-bar" aria-label="Tools">
+      <button id="calculator-tab" class="tab-button active" type="button" aria-controls="calculator-section" aria-pressed="true">Calculator</button>
+      <button id="game-tab" class="tab-button" type="button" aria-controls="game-section" aria-pressed="false">Guess game</button>
+    </nav>
+
     <main>
+      <section id="calculator-section" aria-label="Calculator">
       <section class="intro" aria-labelledby="intro-title">
         <div>
           <p class="section-kicker"><span class="kicker-line"></span> THE CALCULATOR</p>
@@ -69,6 +76,27 @@
           <div class="note-card"><span class="note-icon" aria-hidden="true">i</span><p><strong>How it works</strong><br>Turn and river results check every possible opponent hand. Earlier streets use random simulations.</p></div>
         </aside>
       </div>
+      </section>
+
+      <section id="game-section" class="game-section" aria-labelledby="game-title" hidden>
+        <div class="game-heading">
+          <div><p class="section-kicker"><span class="kicker-line"></span> THE GUESS GAME</p><h2 id="game-title">How good is your <em>gut?</em></h2><p class="intro-copy">Read the spot, guess your equity against a random hand, then see how close you came.</p></div>
+        </div>
+        <div class="game-workspace">
+          <section class="game-panel" aria-labelledby="spot-title">
+            <div class="panel-heading"><div><p class="eyebrow">01 / PLAY</p><h3 id="spot-title">Your spot</h3></div><span id="game-street" class="street-badge"></span></div>
+            <div id="game-empty" class="game-empty"><p>Ready to test your read?</p><button id="new-spot-button" class="run-button" type="button">New spot</button></div>
+            <div id="game-spot" hidden>
+              <div class="game-cards"><div><p class="slot-title">YOUR HAND</p><div id="game-hole" class="slots"></div></div><div><p class="slot-title">COMMUNITY CARDS</p><div id="game-board" class="slots game-board"></div></div></div>
+              <div id="game-guess-controls" class="guess-controls"><label for="guess-slider">Your equity guess <strong id="guess-value">50%</strong></label><input id="guess-slider" type="range" min="0" max="100" step="1" value="50"><div class="range-ends"><span>0%</span><span>100%</span></div><button id="lock-guess-button" class="run-button" type="button">Lock in my guess</button></div>
+              <div id="game-reveal" class="game-reveal" hidden><p class="eyebrow">THE REVEAL</p><div class="reveal-numbers"><p>Your guess <strong id="reveal-guess"></strong></p><p>True equity <strong id="reveal-true"></strong><small id="reveal-method"></small></p></div><p id="reveal-error" class="reveal-error"></p><p id="save-notice" class="save-notice" hidden>Database unavailable: this round was not saved.</p><button id="next-spot-button" class="run-button" type="button">Next spot</button></div>
+            </div>
+            <p id="game-status" class="status" role="status" aria-live="polite"></p>
+            <p id="game-error" class="game-error" role="alert" hidden></p>
+          </section>
+          <aside class="game-panel stats-panel" aria-labelledby="stats-title"><p class="eyebrow">02 / LEARN</p><h3 id="stats-title">Your calibration</h3><p id="stats-empty">Play a few rounds to see how well calibrated you are.</p><div id="stats-content" hidden><p id="stats-count"></p><p id="stats-bias"></p><p id="stats-abs"></p><div id="calibration-chart" class="chart-wrap"></div><p class="chart-caption">Dots above the line mean you underestimate; below, you overestimate.</p><h4>By street</h4><div class="street-table-wrap"><table><thead><tr><th>Street</th><th>Guesses</th><th>Avg. bias</th><th>Avg. error</th></tr></thead><tbody id="street-stats"></tbody></table></div></div><p id="stats-error" class="game-error" role="alert" hidden></p></aside>
+        </div>
+      </section>
     </main>
     <footer>GUT CHECK <span>·</span> A SMALL LAB FOR BIG DECISIONS</footer>
   </div>
