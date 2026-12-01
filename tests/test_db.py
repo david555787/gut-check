@@ -3,6 +3,7 @@
 import os
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from backend.db import InMemoryStore, PostgresStore, get_store
@@ -89,6 +90,11 @@ def test_postgres_round_trip():
     store = PostgresStore(os.environ["DATABASE_URL"])
     fields = guess_fields(str(uuid4()))
 
-    store.add_guess(**fields)
+    try:
+        store.add_guess(**fields)
 
-    assert store.list_guesses(fields["session_id"]) == [fields]
+        assert store.list_guesses(fields["session_id"]) == [fields]
+    finally:
+        with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM guesses WHERE session_id = %s", (fields["session_id"],))
