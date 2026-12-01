@@ -571,3 +571,284 @@ changed.
 - It also opens in an incognito window.
 **Things to remember:** Render's free instance spins down after inactivity and the first request can take 50 seconds or more. Before recording the demo video and before the oral exam, I will open the site once to wake it up.
 **Problems and fixes:** None.
+
+## Step 9 (Postgres storage layer) PROMPT A
+
+```
+I'm building "Gut Check", a Texas Hold'em equity calculator with a calibration
+game (the user guesses their equity for a random spot, the server reveals the
+true value, and I want to store every guess to compute calibration statistics
+later). The backend is FastAPI in backend/; existing modules: evaluator.py,
+enumerate.py, montecarlo.py, stats.py, service.py, main.py. All 77 tests pass.
+
+Task: add a small storage layer in backend/db.py with a Postgres implementation
+(Neon, via DATABASE_URL) and an in-memory fallback. Work test-first. Do NOT add
+any API routes and do NOT change any frontend file in this step.
+
+Step A (tests first): create tests/test_db.py with these tests. Show that they
+fail (ModuleNotFoundError) before implementing.
+  1. InMemoryStore: add_guess(...) then list_guesses(session_id) returns the
+     rows in insertion order, each with its fields.
+  2. list_guesses for one session_id never returns another session's rows.
+  3. Validation: add_guess raises ValueError for an empty or non-string
+     session_id, a session_id longer than 64 characters, a guess or
+     true_equity outside [0, 1], and a method that is not "exact" or
+     "monte_carlo".
+  4. get_store() returns an InMemoryStore when the DATABASE_URL environment
+     variable is not set (use monkeypatch.delenv), and returns a Postgres store
+     object (without connecting) when it is set to a dummy URL (use
+     monkeypatch.setenv; construction must NOT open a connection).
+  5. A Postgres round-trip test marked with pytest.mark.skipif(not
+     os.environ.get("DATABASE_URL")): add a guess with a random uuid session_id
+     and read it back. In CI there is no DATABASE_URL, so it is skipped.
+
+Step B (implementation), requirements:
+- Row fields: session_id (str), hole (str, e.g. "As Kh"), board (str, may be
+  empty), street (one of "preflop", "flop", "turn", "river"), guess (float
+  0..1), true_equity (float 0..1), method ("exact" or "monte_carlo"). The
+  Postgres table is "guesses" with those columns plus id (serial primary key)
+  and created_at (timestamptz default now()).
+- A shared validate_guess(...) function used by both stores, so validation
+  cannot drift between them.
+- InMemoryStore and PostgresStore both expose: add_guess(**fields) and
+  list_guesses(session_id) -> list of dicts. get_store() picks the store from
+  the DATABASE_URL environment variable and caches it.
+- PostgresStore: use psycopg (version 3) with psycopg[binary]. ALWAYS use
+  parameterized queries (%s placeholders), never string formatting. Create the
+  table lazily with CREATE TABLE IF NOT EXISTS on first use. Open a short-lived
+  connection per call with connect_timeout=10, and retry once on
+  psycopg.OperationalError, because the free Neon database wakes up slowly after
+  idle. Never log or print the DATABASE_URL, and never include it in an error
+  message.
+- Load a local .env file with python-dotenv (call load_dotenv() once, at the
+  top of backend/db.py), and make sure a missing .env file is not an error.
+- Add psycopg[binary] and python-dotenv to requirements.txt, nothing else.
+- Also create scripts/check_db.py, a manual check I run by hand: it calls
+  get_store(), prints which store type it got (NOT the URL), adds one test row
+  with a random session_id, reads it back, prints it, and exits non-zero on any
+  failure. Add a short docstring explaining how to run it
+  (python -m scripts.check_db) and add scripts/__init__.py so that works.
+- Keep the code plain and readable: short functions, docstrings, no ORM.
+
+Constraints:
+- Do not modify existing tests, existing backend modules, or any frontend file.
+- Do not read, print or commit my .env file. Make sure .env is listed in
+  .gitignore (add it only if missing).
+- Do not run git commit or git push.
+
+When finished: run the full pytest suite and show the output (the Postgres test
+should show as skipped), then list every file you created or changed.
+```
+
+### PROMPT B: Step 10 test prompt
+
+```
+I'm building "Gut Check", a Texas Hold'em equity calculator with a calibration
+game: the server shows a random spot, the user guesses their equity, the server
+reveals the true equity, stores the guess, and computes calibration statistics.
+Existing modules (all tested): backend/evaluator.py, enumerate.py, montecarlo.py,
+stats.py (equity_from_counts, standard_error), service.py
+(compute_equity(hole, board, n=20000, seed=None) -> dict with keys wins, ties,
+losses, total, equity, method, std_error), db.py (get_store() returns an
+InMemoryStore or PostgresStore with add_guess(session_id, hole, board, street,
+guess, true_equity, method) and list_guesses(session_id) -> list of dicts), and
+main.py (FastAPI app with /api/health and /api/equity; it also mounts the
+frontend). In this step you write ONLY tests. I will write the new functions in
+backend/stats.py myself, and a later prompt will implement backend/game.py and
+the new routes. Do NOT create or modify any file under backend/ or frontend/. Do
+not modify existing tests.
+
+Create tests/test_calibration_stats.py, tests/test_game.py and
+tests/test_game_api.py. They are expected to FAIL right now.
+
+A "guess record" is a dict with at least the keys "guess", "true_equity" (floats
+in 0..1) and "street" (one of "preflop", "flop", "turn", "river").
+
+New functions in backend.stats (tests for tests/test_calibration_stats.py, use
+pytest.approx, one-line comment per test saying why the expected value is
+correct):
+  mean_signed_error(guesses) = mean of (guess - true_equity); positive means the
+    user overestimates.
+  mean_abs_error(guesses) = mean of |guess - true_equity|.
+  mean_squared_error(guesses) = mean of (guess - true_equity)**2.
+  All three raise ValueError for an empty list.
+  calibration_bins(guesses, n_bins=5, min_count=5) -> list of exactly n_bins
+    dicts with keys low, high, count, mean_guess, mean_true, enough. Bin i covers
+    guess values in [i/n_bins, (i+1)/n_bins), and the LAST bin also includes 1.0.
+    mean_guess and mean_true are None for an empty bin. enough is
+    count >= min_count. It does NOT raise on an empty list (returns n_bins empty
+    bins).
+  by_street(guesses) -> dict mapping each street that appears to
+    {"count", "mean_signed_error", "mean_abs_error"}; streets that do not appear
+    are absent; an empty list gives {}.
+Tests:
+  1. Two records (guess 0.6 / true 0.5) and (guess 0.3 / true 0.5): signed error
+     -0.05, absolute error 0.15, squared error 0.025.
+  2. The three functions raise ValueError on [].
+  3. calibration_bins with min_count=2 on these six (guess, true) pairs:
+     (0.10,0.20), (0.15,0.10), (0.50,0.45), (0.90,0.80), (0.85,0.90),
+     (1.00,0.95). Expect 5 bins; bin 0 has count 2, mean_guess 0.125, mean_true
+     0.15, enough True; bin 1 count 0 with None means and enough False; bin 2
+     count 1, mean_guess 0.5, mean_true 0.45, enough False; bin 3 empty; bin 4
+     count 3, mean_guess 2.75/3, mean_true 2.65/3, enough True.
+  4. Boundaries: guess 0.2 lands in bin 1 (left-closed), guess 1.0 lands in the
+     last bin.
+  5. calibration_bins([]) returns 5 empty bins without raising.
+  6. by_street groups correctly on a small mixed list and returns {} for [].
+
+backend.game.random_scenario(rng) takes a random.Random instance and returns a
+dict {"hole": [2 cards], "board": [...], "street": str}. Street probabilities
+are preflop 1, flop 2, turn 2, river 2 (out of 7); board length is 0, 3, 4, 5
+respectively. Cards use the evaluator format ("As", "Td"). Tests for
+tests/test_game.py:
+  7. Output shape: hole has 2 cards, board length matches the street, all cards
+     are valid and distinct, and the dict has no "true_equity" key (the answer
+     must never be included).
+  8. The same seed gives the same scenario; different seeds eventually give
+     different scenarios.
+  9. Over 400 draws with random.Random(0), all four streets appear, and flop,
+     turn and river each appear more often than preflop.
+
+New API routes in backend/main.py. In ALL tests in tests/test_game_api.py, use an
+autouse fixture that monkeypatches backend.main.get_store (the routes must call
+get_store() inside the handler, not at import time) to return a fresh
+InMemoryStore, so tests never touch a real database. Tests for
+tests/test_game_api.py (TestClient):
+  GET /api/scenario returns {"hole","board","street"} and never "true_equity".
+  POST /api/guess with JSON {"session_id", "hole", "board", "guess"} computes the
+    true equity with service.compute_equity (n=10000 for preflop/flop), stores
+    the guess, and returns {"true_equity", "method", "error", "street", "saved"}
+    where error = guess - true_equity and saved is True.
+  GET /api/stats?session_id=... returns {"count", "mean_signed_error",
+    "mean_abs_error", "mean_squared_error", "bins", "by_street"}. With no guesses
+    count is 0, the three means are null, bins has 5 empty bins, by_street is {}.
+  10. Scenario endpoint shape (as above), called twice without a seed gives
+      valid scenarios.
+  11. River nuts: hole ["As","Ks"], board ["Qs","Js","Ts","2d","3c"], guess 0.7,
+      session "s1" gives true_equity 1.0, method "exact", error about -0.3,
+      street "river", saved True.
+  12. Turn spot hole ["Ah","Kh"], board ["Qh","Jd","2c","7s"], guess 0.6 returns
+      method "exact" and street "turn".
+  13. Invalid input returns HTTP 400 with a readable detail string: guess 1.5,
+      guess -0.1, empty session_id, a 65-character session_id, a bad card "Ax",
+      a board of 2 cards.
+  14. Stats after two guesses in session "s2" (river nuts guess 0.7, then guess
+      0.9): count 2, mean_signed_error about -0.2 (errors -0.3 and -0.1), bins
+      has 5 entries, by_street has "river" with count 2. A different session
+      "s3" still has count 0.
+  15. GET /api/stats without session_id returns 422.
+  16. If the store's add_guess raises an exception (monkeypatch get_store to
+      return a stub whose add_guess raises RuntimeError), POST /api/guess still
+      returns 200 with the true equity and saved False, so the game keeps
+      working when the database is down.
+  17. If list_guesses raises, GET /api/stats returns 503 with a readable detail.
+
+Constraints:
+- pytest only; no new dependencies; deterministic; keep every test under about
+  3 seconds (do not run preflop or flop reveals in tests).
+- Verify every expected number by reasoning and list any case you are unsure
+  about instead of guessing.
+- Do not run git commit or git push.
+
+When finished, run pytest tests/test_calibration_stats.py tests/test_game.py
+tests/test_game_api.py, show the output (failures are expected), and list the
+files you created.
+```
+
+### PROMPT C: Step 10 implementation prompt
+
+```
+Now implement the calibration game backend so that tests/test_game.py,
+tests/test_game_api.py and tests/test_calibration_stats.py all pass. The
+statistics functions in backend/stats.py (mean_signed_error, mean_abs_error,
+mean_squared_error, calibration_bins, by_street) are ALREADY written and
+tested by me: do NOT modify backend/stats.py, any test file, any other existing
+backend module except backend/main.py, or any frontend file.
+
+Create backend/game.py:
+- random_scenario(rng) takes a random.Random and returns
+  {"hole": [2 cards], "board": [...], "street": str}. Pick the street with
+  rng.choices using weights preflop 1, flop 2, turn 2, river 2. Board length
+  is 0, 3, 4, 5 respectively. Deal hole + board together with
+  rng.sample(DECK, 2 + board_length) so no card repeats (import DECK from
+  backend.enumerate; do not redefine it). Cards use the evaluator format
+  ("As", "Td"). Never include a true equity in the result.
+- A small helper street_for_board(board) -> "preflop" | "flop" | "turn" |
+  "river" based on len(board) (0, 3, 4, 5); raise ValueError for any other
+  length.
+
+Add to backend/main.py (keep the existing routes unchanged and keep the
+StaticFiles mount registered AFTER all API routes):
+- Import get_store with `from backend.db import get_store` at module level, and
+  call get_store() INSIDE each handler (never at import time), because the
+  tests monkeypatch backend.main.get_store.
+- GET /api/scenario: returns random_scenario(random.Random()).
+- POST /api/guess with a Pydantic body {session_id: str, hole: list[str],
+  board: list[str] = [], guess: float}. Do NOT use Pydantic Field
+  constraints for the ranges, because range errors must return HTTP 400, not
+  422. Validate manually: session_id must be 1..64 characters, guess must be
+  between 0 and 1 inclusive; otherwise raise ValueError with a readable
+  message. Steps: determine the street with street_for_board; compute the true
+  equity with backend.service.compute_equity(hole, board, n=10000) (for the
+  river and turn it is exact and ignores n); then try
+  get_store().add_guess(session_id=..., hole=" ".join(hole),
+  board=" ".join(board), street=street, guess=guess,
+  true_equity=result["equity"], method=result["method"]) inside a
+  try/except Exception: if saving fails set saved = False, otherwise True. Do
+  not let a storage failure change the response status. Return
+  {"true_equity", "method", "error": guess - true_equity, "street", "saved"}.
+  Any ValueError (from validation, from compute_equity, or from
+  street_for_board) becomes HTTP 400 with {"detail": str(error)}, the same way
+  /api/equity already does it.
+- GET /api/stats with a required query parameter session_id: load the rows
+  with get_store().list_guesses(session_id) inside a try/except Exception and
+  return HTTP 503 with a readable detail ("Statistics are temporarily
+  unavailable.") if it fails. Otherwise return {"count", "mean_signed_error",
+  "mean_abs_error", "mean_squared_error", "bins", "by_street"} using the
+  functions from backend.stats. When there are no rows: count is 0, the three
+  means are null (None), bins is calibration_bins([]) (5 empty bins) and
+  by_street is {}. Do not call the mean functions on an empty list, because
+  they raise ValueError.
+- Use plain def handlers (not async), because the work is CPU-bound.
+- Never log or print the session_id's contents beyond what FastAPI does by
+  default, and never read or print DATABASE_URL.
+
+Keep the code short and readable, with a one-line docstring on each new
+function and route. Do not add dependencies.
+
+When finished: run the full pytest suite and show the output (everything should
+pass, with the one Postgres round-trip test skipped only if DATABASE_URL is not
+set); start the server with uvicorn backend.main:app and verify with curl that
+GET /api/scenario works and never contains the word true_equity, that POST
+/api/guess works for the river nuts spot (hole As Ks, board Qs Js Ts 2d 3c,
+guess 0.7, session_id "curl-test"), and that GET /api/stats?session_id=curl-test
+returns count 1; then stop the server and list every file you created or
+changed. Do not run git commit or git push.
+```
+
+### PROMPT D: cleanup prompt (test side effect)
+
+```
+In tests/test_db.py, the Postgres round-trip test (the one marked with
+pytest.mark.skipif(not os.environ.get("DATABASE_URL"))) writes a real row into
+the production Neon database every time pytest runs, and never deletes it. Fix
+it so it cleans up after itself.
+
+Requirements:
+- Keep the test's behavior the same (add a guess with a random uuid session_id,
+  read it back, assert on the fields).
+- Add a pytest fixture (or a try/finally) in tests/test_db.py that deletes the
+  test's rows after the test, even if an assertion fails:
+  DELETE FROM guesses WHERE session_id = %s, using a parameterized query and
+  psycopg with the same DATABASE_URL. Put this cleanup code ONLY in the test
+  file; do not add a delete method to backend/db.py or change any other backend
+  file.
+- If DATABASE_URL is not set, the test must still be skipped exactly as before.
+- Never print or log DATABASE_URL.
+- Do not modify other tests. Do not run git commit or git push.
+
+When finished, run pytest, then run this check and show me the output: connect
+with psycopg using DATABASE_URL and print only the COUNT of rows whose
+session_id is not 'me' before and after one more pytest run (it must not
+increase). List every file you changed.
+```
